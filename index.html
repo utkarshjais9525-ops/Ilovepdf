@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Screen</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+  :root { --bg:#0f1115; --fg:#e8eaf0; --muted:#8b91a1; --card:#181b22; --accent:#4f8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--fg); min-height:100vh; display:flex; flex-direction:column; }
+  header { padding:12px 16px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #262a33; }
+  header b { font-size:16px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#666; margin-right:8px; }
+  .dot.live { background:#ff3b3b; box-shadow:0 0 8px #ff3b3b; }
+  main { flex:1; display:flex; align-items:center; justify-content:center; padding:16px; }
+  video { width:100%; max-height:80vh; background:#000; border-radius:10px; display:none; }
+  .msg { color:var(--muted); text-align:center; }
+  .card { background:var(--card); padding:20px; border-radius:12px; width:min(360px,100%); display:flex; flex-direction:column; gap:10px; }
+  input, button { font:inherit; padding:10px 12px; border-radius:8px; border:1px solid #2c313c; background:#0f1115; color:var(--fg); }
+  button { background:var(--accent); border:0; cursor:pointer; font-weight:600; }
+  button.stop { background:#ff3b3b; }
+  .wrap { width:100%; max-width:1100px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .hidden { display:none !important; }
+  nav#tabs { display:flex; gap:6px; padding:8px 16px; border-bottom:1px solid #262a33; overflow-x:auto; }
+  .tab { background:transparent; color:var(--muted); border:1px solid transparent; padding:8px 14px; border-radius:999px; white-space:nowrap; }
+  .tab.active { background:var(--card); color:var(--fg); border-color:#2c313c; }
+  #secDraw { width:100%; max-width:1100px; margin:0 auto; padding:12px 16px 40px; }
+  #toolbar { background:var(--card); border-radius:12px; padding:10px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin-bottom:12px; }
+  .grp { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .tbtn { background:#232733; color:var(--fg); border:1px solid #2c313c; padding:8px 11px; border-radius:9px; font-weight:500; }
+  .tbtn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .tbtn:disabled { opacity:.4; cursor:default; }
+  .sw { width:26px; height:26px; border-radius:50%; border:2px solid #2c313c; padding:0; cursor:pointer; }
+  .sw.on { outline:2px solid var(--accent); outline-offset:2px; }
+  #colorPick { width:34px; height:30px; padding:0; border:0; background:none; }
+  #sizeRange { width:130px; padding:0; accent-color:var(--accent); }
+  #sizeDot { width:34px; height:34px; display:flex; align-items:center; justify-content:center; }
+  #sizeDot i { display:block; border-radius:50%; background:#fff; }
+  #stage { position:relative; width:100%; aspect-ratio:16/9; border-radius:12px; overflow:hidden; box-shadow:0 2px 14px rgba(0,0,0,.4); }
+  #stage canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #over { touch-action:none; }
+  #stage.edit #over { cursor:crosshair; }
+  .bg-white { background:#fff; } .bg-paper { background:#fbf6e9; } .bg-dark { background:#1b1e26; }
+  .bg-grid { background-color:#fff; background-image:linear-gradient(#dde1ea 1px,transparent 1px),linear-gradient(90deg,#dde1ea 1px,transparent 1px); background-size:2.5% 4.4444%; }
+  .dbar { display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:10px; flex-wrap:wrap; }
+
+  #feedWrap { width:100%; max-width:1100px; margin:0 auto; padding:0 16px 40px; }
+  #feedWrap h3 { margin:8px 0 12px; font-size:15px; color:var(--muted); font-weight:600; }
+  .post { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .post img, .post video { max-width:100%; max-height:70vh; border-radius:8px; display:block; margin-top:8px; background:#000; }
+  .post .txt { white-space:pre-wrap; word-break:break-word; }
+  .post .meta { color:var(--muted); font-size:12px; margin-top:8px; display:flex; justify-content:space-between; align-items:center; }
+  .post a { color:var(--accent); }
+  .post .del { background:#2a1d1f; color:#ff6b6b; padding:4px 10px; font-size:12px; }
+  textarea { font:inherit; padding:10px 12px; border-radius:8px; border:1px solid #2c313c; background:#0f1115; color:var(--fg); width:100%; min-height:70px; resize:vertical; }
+  #composer { background:var(--card); padding:14px; border-radius:12px; display:flex; flex-direction:column; gap:10px; }
+</style>
+</head>
+<body>
+<header>
+  <b><span id="dot" class="dot"></span><span id="title">Live Screen</span></b>
+  <span id="count" class="msg"></span>
+</header>
+<nav id="tabs">
+  <button class="tab active" data-tab="screen">🖥️ Screen</button>
+  <button class="tab" data-tab="files">📁 Shared</button>
+  <button class="tab" data-tab="draw">✏️ Draw</button>
+</nav>
+<main id="secScreen">
+  <!-- Viewer -->
+  <div id="viewer" class="wrap hidden">
+    <video id="remote" autoplay playsinline controls></video>
+    <div id="vmsg" class="msg">Connecting…</div>
+  </div>
+
+  <!-- Admin -->
+  <div id="login" class="card hidden">
+    <b>Admin login</b>
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="loginBtn">Sign in</button>
+    <div id="lmsg" class="msg"></div>
+  </div>
+  <div id="admin" class="wrap hidden">
+    <video id="local" autoplay playsinline muted></video>
+    <div class="row">
+      <button id="startBtn">Start sharing screen</button>
+      <button id="stopBtn" class="stop hidden">Stop sharing</button>
+      <span id="amsg" class="msg">Viewers open this site's normal address. You're at <code>#admin</code>.</span>
+    </div>
+  </div>
+</main>
+<section id="feedWrap" class="hidden">
+  <div id="composer" class="hidden">
+    <b>Share with viewers</b>
+    <textarea id="postText" placeholder="Type a message (optional)"></textarea>
+    <div class="row">
+      <input id="postFile" type="file" accept="image/*,video/*,.pdf,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt">
+      <button id="postBtn">Post</button>
+      <span id="pmsg" class="msg"></span>
+    </div>
+  </div>
+  <h3>Shared by host</h3>
+  <div id="feed"><div class="msg">Nothing shared yet.</div></div>
+</section>
+
+
+<section id="secDraw" class="hidden">
+  <div id="toolbar" class="hidden">
+    <div class="grp" id="tools">
+      <button class="tbtn on" data-tool="pen" title="Pen (P)">✒️ Pen</button>
+      <button class="tbtn" data-tool="pencil" title="Pencil (N)">✏️ Pencil</button>
+      <button class="tbtn" data-tool="marker" title="Highlighter (H)">🖍️ Marker</button>
+      <button class="tbtn" data-tool="eraser" title="Eraser (E)">🧽 Eraser</button>
+      <button class="tbtn" data-tool="line" title="Line (L)">／ Line</button>
+      <button class="tbtn" data-tool="rect" title="Rectangle (R)">▭ Box</button>
+      <button class="tbtn" data-tool="ellipse" title="Circle (O)">◯ Circle</button>
+      <label class="tbtn" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="fillChk" style="padding:0"> Fill</label>
+    </div>
+    <div class="grp" id="swatches"></div>
+    <div class="grp">
+      <input type="color" id="colorPick" value="#111111" title="Custom colour">
+      <input type="range" id="sizeRange" min="1" max="40" value="5">
+      <div id="sizeDot"><i></i></div>
+    </div>
+    <div class="grp" id="bgs">
+      <span class="msg">Page:</span>
+      <button class="tbtn on" data-bg="white">White</button>
+      <button class="tbtn" data-bg="paper">Paper</button>
+      <button class="tbtn" data-bg="grid">Grid</button>
+      <button class="tbtn" data-bg="dark">Dark</button>
+    </div>
+    <div class="grp">
+      <button class="tbtn" id="undoBtn" title="Undo (Ctrl+Z)">↶ Undo</button>
+      <button class="tbtn" id="redoBtn" title="Redo (Ctrl+Y)">↷ Redo</button>
+      <button class="tbtn" id="clearBtn">🗑️ Clear</button>
+    </div>
+  </div>
+  <div id="stage" class="bg-white">
+    <canvas id="base" width="1600" height="900"></canvas>
+    <canvas id="over" width="1600" height="900"></canvas>
+  </div>
+  <div class="dbar">
+    <span id="dstatus" class="msg">Live board: you'll see the host's drawing appear here.</span>
+    <button class="tbtn" id="saveImg">⬇️ Save as image</button>
+  </div>
+</section>
+
+<script>
+const SUPABASE_URL = "https://wmxffycjttoggatqkftn.supabase.co";
+const SUPABASE_KEY = "sb_publishable_nWP0p-wsSbjOSZ2kCr25DQ_QOQ4aFd3";
+const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { realtime: { params: { eventsPerSecond: 30 } } });
+const $ = id => document.getElementById(id);
+const isAdmin = location.hash === "#admin";
+const myId = crypto.randomUUID();
+
+function channel(topic) {
+  return sb.channel(topic, { config: { private: true, broadcast: { self: false } } });
+}
+const subscribed = ch => new Promise((res, rej) => ch.subscribe(s => {
+  if (s === "SUBSCRIBED") res();
+  if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") rej(new Error(s));
+}));
+
+/* ---------------- VIEWER ---------------- */
+async function runViewer() {
+  $("viewer").classList.remove("hidden");
+  const out = channel("screen:admin-out");   // receive from admin
+  const inn = channel("screen:viewer-in");   // send to admin
+  let pc = null, pending = [];
+
+  const join = () => inn.send({ type: "broadcast", event: "join", payload: { from: myId } });
+
+  out.on("broadcast", { event: "live" }, () => join());
+  out.on("broadcast", { event: "stopped" }, () => {
+    if (pc) pc.close(); pc = null;
+    $("remote").style.display = "none"; $("dot").classList.remove("live");
+    $("vmsg").style.display = ""; $("vmsg").textContent = "The stream has ended. Waiting for the next one…";
+  });
+  out.on("broadcast", { event: "offer" }, async ({ payload }) => {
+    if (payload.to !== myId) return;
+    if (pc) pc.close();
+    pc = new RTCPeerConnection(ICE); pending = [];
+    pc.ontrack = e => {
+      $("remote").srcObject = e.streams[0];
+      $("remote").style.display = "block"; $("vmsg").style.display = "none";
+      $("dot").classList.add("live");
+    };
+    pc.onicecandidate = e => e.candidate && inn.send({ type: "broadcast", event: "ice",
+      payload: { from: myId, candidate: e.candidate } });
+    await pc.setRemoteDescription(payload.sdp);
+    for (const c of pending) await pc.addIceCandidate(c);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    inn.send({ type: "broadcast", event: "answer", payload: { from: myId, sdp: pc.localDescription } });
+  });
+  out.on("broadcast", { event: "ice" }, async ({ payload }) => {
+    if (payload.to !== myId) return;
+    if (pc && pc.remoteDescription) await pc.addIceCandidate(payload.candidate);
+    else pending.push(payload.candidate);
+  });
+
+  try {
+    // Viewers only listen on "out". "inn" is never subscribed (viewers have no read access to it);
+    // inn.send() on an unsubscribed channel is delivered over REST.
+    await subscribed(out);
+    $("vmsg").textContent = "Waiting for the host to start sharing…";
+    join();
+  } catch (e) { $("vmsg").textContent = "Could not connect. Please refresh."; }
+}
+
+/* ---------------- ADMIN ---------------- */
+async function runAdmin() {
+  const { data } = await sb.auth.getSession();
+  if (data.session) return showAdmin();
+  $("login").classList.remove("hidden");
+  $("loginBtn").onclick = async () => {
+    $("lmsg").textContent = "Signing in…";
+    const { error } = await sb.auth.signInWithPassword({ email: $("email").value, password: $("pass").value });
+    if (error) $("lmsg").textContent = error.message;
+    else { $("login").classList.add("hidden"); showAdmin(); }
+  };
+}
+
+async function showAdmin() {
+  feedAdmin = true; setupComposer(); loadFeedAgain(); enableDrawAdmin();
+  $("admin").classList.remove("hidden");
+  $("title").textContent = "Admin";
+  const out = channel("screen:admin-out");   // send to viewers
+  const inn = channel("screen:viewer-in");   // receive from viewers
+  const peers = new Map();                    // viewerId -> RTCPeerConnection
+  let stream = null;
+  const updateCount = () => $("count").textContent = stream ? peers.size + " watching" : "";
+
+  async function connectViewer(id) {
+    if (!stream) return;
+    peers.get(id)?.close();
+    const pc = new RTCPeerConnection(ICE);
+    peers.set(id, pc);
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    pc.onicecandidate = e => e.candidate && out.send({ type: "broadcast", event: "ice",
+      payload: { to: id, candidate: e.candidate } });
+    pc.onconnectionstatechange = () => {
+      if (["failed", "closed", "disconnected"].includes(pc.connectionState)) { peers.delete(id); updateCount(); }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    out.send({ type: "broadcast", event: "offer", payload: { to: id, sdp: pc.localDescription } });
+    updateCount();
+  }
+
+  inn.on("broadcast", { event: "join" }, ({ payload }) => connectViewer(payload.from));
+  inn.on("broadcast", { event: "answer" }, async ({ payload }) => {
+    const pc = peers.get(payload.from); if (pc) await pc.setRemoteDescription(payload.sdp);
+  });
+  inn.on("broadcast", { event: "ice" }, async ({ payload }) => {
+    const pc = peers.get(payload.from); if (pc) await pc.addIceCandidate(payload.candidate);
+  });
+
+  try { await Promise.all([subscribed(out), subscribed(inn)]); }
+  catch (e) { $("amsg").textContent = "Realtime connection failed. Check you are signed in as the admin."; return; }
+
+  function stop() {
+    stream?.getTracks().forEach(t => t.stop()); stream = null;
+    peers.forEach(pc => pc.close()); peers.clear();
+    out.send({ type: "broadcast", event: "stopped", payload: {} });
+    $("local").style.display = "none"; $("dot").classList.remove("live");
+    $("startBtn").classList.remove("hidden"); $("stopBtn").classList.add("hidden"); updateCount();
+  }
+
+  $("startBtn").onclick = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      $("amsg").textContent = "This browser/device can't share its screen. Open the admin page on a laptop or desktop with Chrome, Edge or Firefox (phones don't support it).";
+      return;
+    }
+    if (!window.isSecureContext) {
+      $("amsg").textContent = "Screen sharing needs an https address.";
+      return;
+    }
+    $("amsg").textContent = "Choose \"Entire Screen\" in the popup, then click Share.";
+    try {
+      // Ask for the whole screen first so you can switch to any app; audio is optional.
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: "monitor" }, audio: true, selfBrowserSurface: "exclude", surfaceSwitching: "include"
+        });
+      } catch (e1) {
+        if (e1.name === "NotAllowedError") throw e1;
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      }
+    } catch (e) {
+      $("amsg").textContent = e.name === "NotAllowedError"
+        ? "Permission was denied or the popup was closed. Click Start again and choose a screen, then Share. (If nothing appears, allow screen recording for your browser in system settings.)"
+        : "Couldn't start sharing: " + e.name + " " + (e.message || "");
+      return;
+    }
+    $("amsg").textContent = "You're live. You can now switch to any app.";
+    $("local").srcObject = stream;
+    $("dot").classList.add("live");
+    $("startBtn").classList.add("hidden"); $("stopBtn").classList.remove("hidden");
+    stream.getVideoTracks()[0].onended = stop;       // browser's own "Stop sharing" button
+    out.send({ type: "broadcast", event: "live", payload: {} });  // tells waiting viewers to join
+  };
+  $("stopBtn").onclick = stop;
+}
+
+
+/* ---------------- FEED (text / images / videos / files) ---------------- */
+const BUCKET = "media";
+let feedAdmin = false;
+const fmtTime = t => new Date(t).toLocaleString();
+
+function renderPost(p) {
+  const el = document.createElement("div");
+  el.className = "post"; el.dataset.id = p.id;
+  if (p.content) { const t = document.createElement("div"); t.className = "txt"; t.textContent = p.content; el.appendChild(t); }
+  if (p.kind === "image" && p.file_url) { const i = document.createElement("img"); i.src = p.file_url; i.loading = "lazy"; el.appendChild(i); }
+  if (p.kind === "video" && p.file_url) { const v = document.createElement("video"); v.src = p.file_url; v.controls = true; v.playsInline = true; v.preload = "metadata"; el.appendChild(v); }
+  if (p.kind === "file" && p.file_url) { const a = document.createElement("a"); a.href = p.file_url; a.target = "_blank"; a.rel = "noopener"; a.download = p.file_name || ""; a.textContent = "Download " + (p.file_name || "file"); el.appendChild(a); }
+  const m = document.createElement("div"); m.className = "meta";
+  const ts = document.createElement("span"); ts.textContent = fmtTime(p.created_at); m.appendChild(ts);
+  if (feedAdmin) {
+    const d = document.createElement("button"); d.className = "del"; d.textContent = "Delete";
+    d.onclick = async () => {
+      if (!confirm("Delete this post?")) return;
+      if (p.file_path) await sb.storage.from(BUCKET).remove([p.file_path]);
+      await sb.from("posts").delete().eq("id", p.id);
+    };
+    m.appendChild(d);
+  }
+  el.appendChild(m);
+  return el;
+}
+
+function ensureEmptyNote() {
+  const feed = $("feed");
+  if (!feed.querySelector(".post") && !feed.querySelector(".msg")) feed.innerHTML = '<div class="msg">Nothing shared yet.</div>';
+}
+
+async function loadFeed() {
+  const feed = $("feed");
+  const { data, error } = await sb.from("posts").select("*").order("created_at", { ascending: false }).limit(100);
+  if (error) { feed.innerHTML = '<div class="msg">Could not load posts.</div>'; return; }
+  feed.innerHTML = "";
+  if (!data.length) feed.innerHTML = '<div class="msg">Nothing shared yet.</div>';
+  data.forEach(p => feed.appendChild(renderPost(p)));
+  sb.channel("posts-feed")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "posts" }, ({ new: p }) => {
+      feed.querySelector(".msg")?.remove(); feed.prepend(renderPost(p));
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "posts" }, ({ old }) => {
+      feed.querySelector('[data-id="' + old.id + '"]')?.remove(); ensureEmptyNote();
+    })
+    .subscribe();
+}
+
+function loadFeedAgain() {
+  // re-render so Delete buttons appear for the admin
+  const feed = $("feed");
+  sb.from("posts").select("*").order("created_at", { ascending: false }).limit(100).then(({ data }) => {
+    if (!data) return;
+    feed.innerHTML = data.length ? "" : '<div class="msg">Nothing shared yet.</div>';
+    data.forEach(p => feed.appendChild(renderPost(p)));
+  });
+}
+
+function setupComposer() {
+  $("composer").classList.remove("hidden");
+  $("postBtn").onclick = async () => {
+    const text = $("postText").value.trim();
+    const file = $("postFile").files[0];
+    if (!text && !file) { $("pmsg").textContent = "Add some text or choose a file."; return; }
+    $("postBtn").disabled = true; $("pmsg").textContent = file ? "Uploading…" : "Posting…";
+    try {
+      let row = { kind: "text", content: text || null };
+      if (file) {
+        const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = crypto.randomUUID() + "-" + safe;
+        const up = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || "application/octet-stream" });
+        if (up.error) throw up.error;
+        const url = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+        row.kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : "file";
+        row.file_url = url; row.file_path = path; row.file_name = file.name;
+      }
+      const ins = await sb.from("posts").insert(row);
+      if (ins.error) throw ins.error;
+      $("postText").value = ""; $("postFile").value = ""; $("pmsg").textContent = "Posted.";
+    } catch (e) { $("pmsg").textContent = "Failed: " + (e.message || e); }
+    $("postBtn").disabled = false;
+  };
+}
+
+/* ---------------- TABS ---------------- */
+function showTab(name) {
+  $("secScreen").classList.toggle("hidden", name !== "screen");
+  $("feedWrap").classList.toggle("hidden", name !== "files");
+  $("secDraw").classList.toggle("hidden", name !== "draw");
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+/* ---------------- DRAWING BOARD ---------------- */
+const W = 1600, H = 900;
+const baseC = $("base"), overC = $("over");
+const bctx = baseC.getContext("2d"), octx = overC.getContext("2d");
+const COLORS = ["#111111","#ffffff","#e53935","#fb8c00","#fdd835","#43a047","#00acc1","#1e88e5","#5e35b1","#d81b60","#8d6e63","#9e9e9e"];
+const board = { admin: false, tool: "pen", color: "#111111", size: 5, fill: false, bg: "white",
+                strokes: [], redo: [], live: {}, cur: null, sentIdx: 0, ch: null, saveTimer: null, sendTimer: null };
+
+function pathFree(ctx, p) {
+  ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
+  if (p.length === 1) { ctx.lineTo(p[0][0] + 0.01, p[0][1] + 0.01); return; }
+  for (let i = 1; i < p.length - 1; i++) {
+    const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
+    ctx.quadraticCurveTo(p[i][0], p[i][1], mx, my);
+  }
+  ctx.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
+}
+function eraseSeg(ctx, s, i) {
+  ctx.save(); ctx.globalCompositeOperation = "destination-out";
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = s.w * 2.5; ctx.strokeStyle = "#000";
+  ctx.beginPath(); const a = s.p[Math.max(0, i - 1)], b = s.p[i];
+  ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0] + (a === b ? 0.01 : 0), b[1]); ctx.stroke(); ctx.restore();
+}
+function renderStroke(ctx, s) {
+  if (!s.p || !s.p.length) return;
+  if (s.t === "eraser") { for (let i = 0; i < s.p.length; i++) eraseSeg(ctx, s, i); return; }
+  ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = s.c; ctx.fillStyle = s.c;
+  if (s.t === "pen") { ctx.lineWidth = s.w; pathFree(ctx, s.p); ctx.stroke(); }
+  else if (s.t === "pencil") {
+    const w = Math.max(1, s.w * 0.55);
+    ctx.globalAlpha = 0.75; ctx.lineWidth = w; pathFree(ctx, s.p); ctx.stroke();
+    ctx.globalAlpha = 0.35; ctx.lineWidth = w * 0.6; ctx.translate(0.7, 0.5); pathFree(ctx, s.p); ctx.stroke();
+  } else if (s.t === "marker") {
+    ctx.globalAlpha = 0.35; ctx.lineWidth = s.w * 3; pathFree(ctx, s.p); ctx.stroke();
+  } else if (s.p.length > 1) {
+    const [a, b] = s.p; ctx.lineWidth = s.w;
+    if (s.t === "line") { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+    if (s.t === "rect") { s.f ? ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]) : ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); }
+    if (s.t === "ellipse") {
+      ctx.beginPath(); ctx.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, 0, 0, Math.PI * 2);
+      s.f ? ctx.fill() : ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function renderAll() { bctx.clearRect(0, 0, W, H); board.strokes.forEach(s => renderStroke(bctx, s)); }
+function redrawOver(list) { octx.clearRect(0, 0, W, H); list.forEach(s => renderStroke(octx, s)); }
+function setBg(bg) {
+  board.bg = bg; $("stage").className = "bg-" + bg + ($("stage").classList.contains("edit") ? " edit" : "");
+  document.querySelectorAll("#bgs [data-bg]").forEach(b => b.classList.toggle("on", b.dataset.bg === bg));
+}
+function undoBtns() { $("undoBtn").disabled = !board.strokes.length; $("redoBtn").disabled = !board.redo.length; }
+
+/* --- networking --- */
+function drawSend(event, payload) { if (board.admin && board.ch) board.ch.send({ type: "broadcast", event, payload }); }
+function saveSnapshot() {
+  clearTimeout(board.saveTimer);
+  board.saveTimer = setTimeout(() => {
+    sb.from("board").upsert({ id: 1, state: { strokes: board.strokes, bg: board.bg }, updated_at: new Date().toISOString() });
+  }, 900);
+}
+async function loadBoard() {
+  const { data } = await sb.from("board").select("state").eq("id", 1).maybeSingle();
+  if (data && data.state && data.state.strokes) {
+    board.strokes = data.state.strokes; setBg(data.state.bg || "white"); renderAll(); undoBtns();
+  }
+}
+function joinDrawChannel() {
+  if (board.ch) sb.removeChannel(board.ch);
+  const ch = board.ch = channel("screen:draw");
+  ch.on("broadcast", { event: "prog" }, ({ payload: m }) => {
+    if (board.admin) return;
+    const l = board.live[m.id] || (board.live[m.id] = { id: m.id, t: m.t, c: m.c, w: m.w, f: m.f, p: [] });
+    l.p = l.p.slice(0, m.from).concat(m.pts);
+    if (l.t === "eraser") { for (let i = Math.max(m.from, 0); i < l.p.length; i++) eraseSeg(bctx, l, i); }
+    else redrawOver(Object.values(board.live).filter(x => x.t !== "eraser"));
+  });
+  ch.on("broadcast", { event: "end" }, ({ payload: m }) => {
+    if (board.admin) return;
+    delete board.live[m.stroke.id];
+    if (!board.strokes.some(x => x.id === m.stroke.id)) {
+      board.strokes.push(m.stroke);
+      if (m.stroke.t === "eraser") renderAll(); else renderStroke(bctx, m.stroke);
+    }
+    redrawOver(Object.values(board.live).filter(x => x.t !== "eraser"));
+  });
+  ch.on("broadcast", { event: "undo" }, () => { if (board.admin) return; const s = board.strokes.pop(); if (s) board.redo.push(s); renderAll(); });
+  ch.on("broadcast", { event: "redo" }, () => { if (board.admin) return; const s = board.redo.pop(); if (s) board.strokes.push(s); renderAll(); });
+  ch.on("broadcast", { event: "clear" }, () => { if (board.admin) return; board.strokes = []; board.redo = []; board.live = {}; renderAll(); redrawOver([]); });
+  ch.on("broadcast", { event: "bg" }, ({ payload }) => { if (!board.admin) setBg(payload.bg); });
+  ch.subscribe(st => { if (st === "SUBSCRIBED") loadBoard(); });
+}
+
+/* --- admin drawing --- */
+function pt(e) {
+  const r = overC.getBoundingClientRect();
+  return [Math.round((e.clientX - r.left) * W / r.width * 10) / 10, Math.round((e.clientY - r.top) * H / r.height * 10) / 10];
+}
+const isShape = t => t === "line" || t === "rect" || t === "ellipse";
+function flushProg() {
+  const c = board.cur; if (!c) return;
+  if (isShape(c.t)) { if (c.p.length < 2) return; drawSend("prog", { id: c.id, t: c.t, c: c.c, w: c.w, f: c.f, from: 0, pts: c.p }); return; }
+  if (c.p.length > board.sentIdx) {
+    drawSend("prog", { id: c.id, t: c.t, c: c.c, w: c.w, f: c.f, from: board.sentIdx, pts: c.p.slice(board.sentIdx) });
+    board.sentIdx = c.p.length;
+  }
+}
+function endStroke() {
+  const c = board.cur; if (!c) return;
+  board.cur = null; clearInterval(board.sendTimer);
+  octx.clearRect(0, 0, W, H);
+  if (isShape(c.t) && c.p.length < 2) return;
+  board.strokes.push(c); board.redo = [];
+  if (c.t !== "eraser") renderStroke(bctx, c);
+  drawSend("end", { stroke: c }); saveSnapshot(); undoBtns();
+}
+function enableDrawAdmin() {
+  if (board.admin) return;
+  board.admin = true;
+  $("toolbar").classList.remove("hidden"); $("stage").classList.add("edit");
+  $("dstatus").textContent = "You're the host: everything you draw appears live for viewers.";
+  joinDrawChannel(); loadBoard();
+
+  // tools
+  document.querySelectorAll("#tools [data-tool]").forEach(b => b.onclick = () => selectTool(b.dataset.tool));
+  $("fillChk").onchange = e => board.fill = e.target.checked;
+  // colours
+  const sw = $("swatches");
+  COLORS.forEach(c => { const b = document.createElement("button"); b.className = "sw"; b.style.background = c; b.dataset.c = c; b.onclick = () => pickColor(c); sw.appendChild(b); });
+  $("colorPick").oninput = e => pickColor(e.target.value);
+  pickColor("#111111");
+  $("sizeRange").oninput = e => { board.size = +e.target.value; sizeDot(); };
+  sizeDot();
+  // backgrounds
+  document.querySelectorAll("#bgs [data-bg]").forEach(b => b.onclick = () => { setBg(b.dataset.bg); drawSend("bg", { bg: board.bg }); saveSnapshot(); });
+  // history
+  $("undoBtn").onclick = doUndo; $("redoBtn").onclick = doRedo;
+  $("clearBtn").onclick = () => {
+    if (!board.strokes.length || !confirm("Clear the whole board for everyone?")) return;
+    board.strokes = []; board.redo = []; renderAll(); drawSend("clear", {}); saveSnapshot(); undoBtns();
+  };
+  undoBtns();
+
+  // pointer events
+  overC.addEventListener("pointerdown", e => {
+    if (!board.admin || board.cur || (e.pointerType === "mouse" && e.button !== 0)) return;
+    overC.setPointerCapture(e.pointerId); e.preventDefault();
+    const c = board.cur = { id: crypto.randomUUID(), t: board.tool, c: board.color, w: board.size, f: board.fill, p: [pt(e)] };
+    board.sentIdx = 0;
+    if (c.t === "eraser") eraseSeg(bctx, c, 0); else redrawOver([c]);
+    board.sendTimer = setInterval(flushProg, 70);
+  });
+  overC.addEventListener("pointermove", e => {
+    const c = board.cur; if (!c) return;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of (evs.length ? evs : [e])) {
+      const p = pt(ev);
+      if (isShape(c.t)) c.p[1] = p;
+      else {
+        const l = c.p[c.p.length - 1];
+        if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 1.5) continue;
+        c.p.push(p);
+        if (c.t === "eraser") eraseSeg(bctx, c, c.p.length - 1);
+      }
+    }
+    if (c.t !== "eraser") redrawOver([c]);
+  });
+  const finish = () => { flushProg(); endStroke(); };
+  overC.addEventListener("pointerup", finish);
+  overC.addEventListener("pointercancel", finish);
+
+  // shortcuts
+  document.addEventListener("keydown", e => {
+    if ($("secDraw").classList.contains("hidden")) return;
+    if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+    else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); doRedo(); }
+    else if (!e.ctrlKey && !e.metaKey) {
+      const map = { p: "pen", n: "pencil", h: "marker", e: "eraser", l: "line", r: "rect", o: "ellipse" };
+      if (map[k]) selectTool(map[k]);
+    }
+  });
+}
+function selectTool(t) {
+  board.tool = t;
+  document.querySelectorAll("#tools [data-tool]").forEach(b => b.classList.toggle("on", b.dataset.tool === t));
+}
+function pickColor(c) {
+  board.color = c; $("colorPick").value = c;
+  document.querySelectorAll("#swatches .sw").forEach(b => b.classList.toggle("on", b.dataset.c === c));
+  sizeDot();
+  if (board.tool === "eraser") selectTool("pen");
+}
+function sizeDot() {
+  const i = $("sizeDot").firstElementChild, d = Math.min(32, Math.max(3, board.size));
+  i.style.width = i.style.height = d + "px"; i.style.background = board.color;
+  i.style.outline = (board.color.toLowerCase() === "#ffffff") ? "1px solid #666" : "none";
+}
+function doUndo() { const s = board.strokes.pop(); if (!s) return; board.redo.push(s); renderAll(); drawSend("undo", {}); saveSnapshot(); undoBtns(); }
+function doRedo() { const s = board.redo.pop(); if (!s) return; board.strokes.push(s); renderAll(); drawSend("redo", {}); saveSnapshot(); undoBtns(); }
+
+/* save as PNG (background + drawing) */
+$("saveImg").onclick = () => {
+  const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+  x.fillStyle = { white: "#ffffff", paper: "#fbf6e9", dark: "#1b1e26", grid: "#ffffff" }[board.bg] || "#fff"; x.fillRect(0, 0, W, H);
+  if (board.bg === "grid") { x.strokeStyle = "#dde1ea"; x.lineWidth = 1; x.beginPath();
+    for (let i = 0; i <= W; i += 40) { x.moveTo(i + .5, 0); x.lineTo(i + .5, H); }
+    for (let j = 0; j <= H; j += 40) { x.moveTo(0, j + .5); x.lineTo(W, j + .5); } x.stroke(); }
+  x.drawImage(baseC, 0, 0);
+  c.toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "drawing.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
+};
+
+joinDrawChannel(); loadBoard();
+
+isAdmin ? runAdmin() : runViewer();
+loadFeed();
+window.addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>
